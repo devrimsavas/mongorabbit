@@ -45,15 +45,12 @@ namespace MongoRabbitA.Controllers.ProductControllers
         [HttpGet("{id}")]
         public async Task<ActionResult<Product>> GetProductById(string id)
         {
-            try
-            {
-                var product = await _mongoDbService.GetProductById(id);
-                return Ok(product);
-            }
-            catch (Exception)
+            var product = await _mongoDbService.GetProductById(id);
+            if (product is null)
             {
                 return NotFound(new { message = $"Product with ID '{id}' was not found." });
             }
+            return Ok(product);
         }
 
         // GET /api/Product/by-name/{name}

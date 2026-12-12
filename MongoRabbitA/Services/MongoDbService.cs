@@ -12,8 +12,10 @@ namespace MongoRabbitA.Services
         private readonly IMongoCollection<Product> _products;
         public MongoDbService(IConfiguration config)
         {
-            var connectionString=config.GetSection("MongoDB:ConnectionString").Value;
-            var databaseName=config.GetSection("MongoDB:DatabaseName").Value;
+            var connectionString=config.GetSection("MongoDB:ConnectionString").Value
+                ?? throw new InvalidOperationException("MongoDB:ConnectionString is not configured. Copy appsettings.example.json to appsettings.json and set your values.");
+            var databaseName=config.GetSection("MongoDB:DatabaseName").Value
+                ?? throw new InvalidOperationException("MongoDB:DatabaseName is not configured.");
             var client=new MongoClient(connectionString);
             var database=client.GetDatabase(databaseName);
             _products=database.GetCollection<Product>("productcollection");
@@ -52,18 +54,10 @@ namespace MongoRabbitA.Services
             return availableProducts;
         }
 
-        //get by id 
-        public async Task<Product> GetProductById(string id)
+        //get by id (null when not found; real errors propagate instead of being masked)
+        public async Task<Product?> GetProductById(string id)
         {
-            try
-            {
-                var existedProduct = await _products.Find(p => p.Id == id).FirstOrDefaultAsync() ?? throw new Exception("Product does not exist");
-                return existedProduct;
-            }
-            catch(Exception ex)
-            {
-                throw new Exception(ex.Message);
-            }
+            return await _products.Find(p => p.Id == id).FirstOrDefaultAsync();
         }
 
         public async Task<Product?> GetProduct(string name)
@@ -81,7 +75,7 @@ namespace MongoRabbitA.Services
             }
             if (updateProduct.NewPrice.HasValue)
             {
-                updates.Add(Builders<Product>.Update.Set(p=>p.Price,updateProduct.NewPrice));
+                updates.Add(Builders<Product>.Update.Set(p=>p.Price,updateProduct.NewPrice.Value));
             }
             if (updateProduct.NewQuantityInStock.HasValue)
             {

@@ -46,6 +46,14 @@ RabbitMQ management UI: http://localhost:15672 (`guest` / `guest`)
 
 **2. Create `MongoRabbitA/appsettings.json`**
 
+Copy the template and adjust the values if needed (`appsettings.json` is gitignored so your connection string stays out of the repo):
+
+```bash
+cp MongoRabbitA/appsettings.example.json MongoRabbitA/appsettings.json
+```
+
+The template:
+
 ```json
 {
   "MongoDB": {
@@ -97,8 +105,7 @@ npm start
 ## Roadmap
 
 - Docker Compose for the full stack
-- Persistent messages and a long-lived publisher connection
-- Retry with backoff and idempotent message handling
-- Outbox pattern for reliable publishing
+- Idempotent message handling and retry counts (a failed message currently dead-letters on the first attempt)
+- Outbox pattern for fully reliable publishing
 - Checkout and live order status in the Angular frontend
 - Integration tests in CI

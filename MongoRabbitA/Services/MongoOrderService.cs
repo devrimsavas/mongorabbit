@@ -10,8 +10,10 @@ namespace MongoRabbitA.Services
         private readonly IMongoCollection<Order> _orders;
         public MongoOrderService(IConfiguration config)
         {
-            var connectionString=config.GetSection("MongoDB:ConnectionString").Value;
-            var databaseName=config.GetSection("MongoDB:OrderDatabase").Value;
+            var connectionString=config.GetSection("MongoDB:ConnectionString").Value
+                ?? throw new InvalidOperationException("MongoDB:ConnectionString is not configured. Copy appsettings.example.json to appsettings.json and set your values.");
+            var databaseName=config.GetSection("MongoDB:OrderDatabase").Value
+                ?? throw new InvalidOperationException("MongoDB:OrderDatabase is not configured.");
             var client=new MongoClient(connectionString);
             var database=client.GetDatabase(databaseName);
             _orders=database.GetCollection<Order>("ordercollection");            
