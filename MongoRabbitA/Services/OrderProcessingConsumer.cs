@@ -8,6 +8,8 @@ namespace MongoRabbitA.Services
 {
     public class OrderProcessingConsumer : BackgroundService
     {
+        private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(5);
+
         private readonly ConnectionFactory _factory;
         private readonly MongoDbService _productService;
         private readonly MongoOrderService _orderService;
@@ -28,116 +30,100 @@ namespace MongoRabbitA.Services
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            // RabbitMQ v7 Async Connection & Channel
-            var connection = await _factory.CreateConnectionAsync(stoppingToken);
-            var channel = await connection.CreateChannelAsync(cancellationToken: stoppingToken);
-            //rabbit queue declaration 
-            // Quarantina Boxes 
-            ///DLX 
-            var dlxExchange="order-dlx";
-            await channel.ExchangeDeclareAsync(
-                exchange:dlxExchange,
-                type:ExchangeType.Direct,
-                durable:true,
-                autoDelete:false,
-                cancellationToken:stoppingToken
-            );
-            //DLQ
-            var dlqQueue="order-dead-letter-queue";
-            await channel.QueueDeclareAsync(
-                queue:dlqQueue,
-                durable:true,
-                exclusive:false,
-                autoDelete:false,
-                arguments:null,
-                cancellationToken:stoppingToken
-            );
-            var dlqRoutingKey="order-dl-key";
-            await channel.QueueBindAsync(
-                queue:dlqQueue,
-                exchange:dlxExchange,
-                routingKey:dlqRoutingKey,
-                cancellationToken:stoppingToken
-            );
-            //adding to main queue : post dlx if there is error
-            var mainQueueArgs=new Dictionary<string,object?>
+            // Reconnect loop: if the broker goes away (restart, network blip), wait and
+            // rebuild the connection instead of dying silently.
+            while (!stoppingToken.IsCancellationRequested)
             {
-                {"x-dead-letter-exchange",dlxExchange},
-                {"x-dead-letter-routing-key",dlqRoutingKey}
-            };
-            //main queue declaration with rules above
-            var mainQueue=RabbitMQPublisher.QueueName;
+                try
+                {
+                    await ConsumeAsync(stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break; // normal shutdown
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "RabbitMQ consumer failed; reconnecting in {Delay}s", ReconnectDelay.TotalSeconds);
+                    try { await Task.Delay(ReconnectDelay, stoppingToken); }
+                    catch (OperationCanceledException) { break; }
+                }
+            }
+        }
 
+        private async Task ConsumeAsync(CancellationToken stoppingToken)
+        {
+            await using var connection = await _factory.CreateConnectionAsync(stoppingToken);
+            await using var channel = await connection.CreateChannelAsync(cancellationToken: stoppingToken);
 
+            // Declare the same topology the publisher uses (DLX + DLQ + main queue).
+            await RabbitTopology.DeclareAsync(channel, stoppingToken);
 
-            await channel.QueueDeclareAsync(
-                queue: mainQueue,
-                durable: true,
-                exclusive: false,
-                autoDelete: false,
-                arguments: mainQueueArgs,
-                cancellationToken: stoppingToken
-            );
-
-            // Fetch one message at a time
+            // Fetch one message at a time.
             await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 1, global: false, cancellationToken: stoppingToken);
 
             var consumer = new AsyncEventingBasicConsumer(channel);
 
             consumer.ReceivedAsync += async (sender, ea) =>
             {
-                //extract correlation ID from message headers 
-                var correlationId=ea.BasicProperties?.CorrelationId ?? "No-Correlation-Id";
+                var correlationId = ea.BasicProperties?.CorrelationId ?? "No-Correlation-Id";
                 try
                 {
-                    //test line for error 
-                    //throw new Exception("Simulated fatal database error");
-
                     var body = ea.Body.ToArray();
                     var message = Encoding.UTF8.GetString(body);
                     var orderEvent = JsonSerializer.Deserialize<OrderCreateEvent>(message);
 
                     if (orderEvent != null)
                     {
-                        _logger.LogInformation("[{CorrelationId}]Processing order {OrderId} for product {ProductId}", correlationId,orderEvent.OrderId, orderEvent.ProductId);
-                        
+                        _logger.LogInformation("[{CorrelationId}] Processing order {OrderId} for product {ProductId}", correlationId, orderEvent.OrderId, orderEvent.ProductId);
+
                         var updatedProduct = await _productService.UpdateStock(orderEvent.ProductId, -orderEvent.Amount);
 
                         if (updatedProduct != null)
                         {
-                            //stock sufficient decrease stock 
-                            await _orderService.UpdateOrderStatusAsync(orderEvent.OrderId,OrderStatus.Completed);
-                            _logger.LogInformation("[{CorrelationId}] Order {OrderId} Completed. Remaining stock: {Stock}", correlationId,orderEvent.OrderId,updatedProduct.QuantityInStock);
+                            // Stock sufficient: it was decremented atomically.
+                            await _orderService.UpdateOrderStatusAsync(orderEvent.OrderId, OrderStatus.Completed);
+                            _logger.LogInformation("[{CorrelationId}] Order {OrderId} Completed. Remaining stock: {Stock}", correlationId, orderEvent.OrderId, updatedProduct.QuantityInStock);
                         }
                         else
                         {
-                            //Stock insufficient.Cancel Order
-                            await _orderService.UpdateOrderStatusAsync(orderEvent.OrderId,OrderStatus.Cancelled);
-                            _logger.LogWarning("[{CorrelationId}] Insufficient stock or product not found for ProductId: {ProductId}", correlationId,orderEvent.ProductId);
+                            // Stock insufficient or product not found: cancel the order.
+                            await _orderService.UpdateOrderStatusAsync(orderEvent.OrderId, OrderStatus.Cancelled);
+                            _logger.LogWarning("[{CorrelationId}] Insufficient stock or product not found for ProductId: {ProductId}", correlationId, orderEvent.ProductId);
                         }
                     }
 
-                    // Acknowledge the message so RabbitMQ removes it
+                    // Acknowledge so RabbitMQ removes the message.
                     await channel.BasicAckAsync(deliveryTag: ea.DeliveryTag, multiple: false);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "[{CorrelationId}]Failed to process message {DeliveryTag}",correlationId, ea.DeliveryTag);
-                    //requeue false: this message is wrong. delete from queue
+                    _logger.LogError(ex, "[{CorrelationId}] Failed to process message {DeliveryTag}", correlationId, ea.DeliveryTag);
+                    // requeue:false -> the bad message goes to the dead-letter queue.
                     await channel.BasicNackAsync(deliveryTag: ea.DeliveryTag, multiple: false, requeue: false);
                 }
             };
 
-            // 1. Start listening to the queue (MUST be outside ReceivedAsync)
             await channel.BasicConsumeAsync(
-                queue: mainQueue,
+                queue: RabbitTopology.OrderQueue,
                 autoAck: false,
                 consumer: consumer,
-                cancellationToken: stoppingToken
-            );
+                cancellationToken: stoppingToken);
 
-            // 2. Keep the background service alive
-            await Task.Delay(Timeout.Infinite, stoppingToken);
+            // Stay alive until cancellation or the connection drops; returning on a drop
+            // lets ExecuteAsync's loop rebuild the connection.
+            var closed = new TaskCompletionSource();
+            connection.ConnectionShutdownAsync += (_, _) =>
+            {
+                closed.TrySetResult();
+                return Task.CompletedTask;
+            };
+            await using (stoppingToken.Register(() => closed.TrySetResult()))
+            {
+                await closed.Task;
+            }
+
+            stoppingToken.ThrowIfCancellationRequested();
         }
     }
 }
