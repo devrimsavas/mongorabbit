@@ -1,5 +1,5 @@
 import { isPlatformBrowser } from '@angular/common';
-import { Component, OnInit, PLATFORM_ID, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { forkJoin } from 'rxjs';
 import { ApiService } from '../core/api.service';
@@ -14,13 +14,15 @@ import { CartItem, Product } from '../core/models';
         <h1 class="text-3xl font-bold tracking-tight text-slate-900">Shop</h1>
         <p class="mt-1 text-sm text-slate-500">
           Add items to the cart and place the order. Each line is published to RabbitMQ and processed
-          asynchronously — you'll see it appear on the Orders page as <b>Pending</b>.
+          asynchronously — you'll see it appear on the Orders page as <b>Pending</b>, then flip to
+          <b>Completed</b> once the consumer reserves stock.
         </p>
       </div>
 
-      <div class="grid grid-cols-1 items-start gap-8 lg:grid-cols-3">
+      <!-- Two columns on desktop: products on the left, cart pinned on the right -->
+      <div class="grid grid-cols-1 items-start gap-8 lg:grid-cols-[1fr_360px]">
         <!-- Products -->
-        <div class="space-y-4 lg:col-span-2">
+        <div class="space-y-4">
           <div class="flex items-center justify-between">
             <h2 class="text-lg font-semibold text-slate-900">Available products</h2>
             <span class="text-xs text-slate-500">{{ products().length }} items</span>
@@ -75,8 +77,8 @@ import { CartItem, Product } from '../core/models';
           </div>
         </div>
 
-        <!-- Cart -->
-        <div class="sticky top-20 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <!-- Cart (sticky on desktop so it's always in view) -->
+        <aside class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm lg:sticky lg:top-20">
           <div class="mb-4 flex items-center justify-between border-b border-slate-100 pb-4">
             <h2 class="text-lg font-semibold text-slate-900">Cart</h2>
             <span class="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700">
@@ -84,7 +86,7 @@ import { CartItem, Product } from '../core/models';
             </span>
           </div>
 
-          <div class="mb-6 max-h-80 divide-y divide-slate-100 space-y-3 overflow-y-auto pr-1">
+          <div class="mb-6 max-h-80 space-y-3 divide-y divide-slate-100 overflow-y-auto pr-1">
             @for (item of cart(); track item.productId) {
               <div class="flex items-center justify-between pt-3 text-sm">
                 <div class="flex-1 pr-2">
@@ -118,12 +120,22 @@ import { CartItem, Product } from '../core/models';
               <p class="text-xs text-amber-700">Could not place the order. Is the backend running?</p>
             }
           </div>
-        </div>
+        </aside>
       </div>
+
+      <!-- Toast: confirms Add / Place order so the button never feels dead -->
+      @if (toast()) {
+        <div class="fixed right-4 top-20 z-30 flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-lg">
+          <svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4 text-emerald-400">
+            <path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.3 3.29 6.8-6.79a1 1 0 0 1 1.4 0Z" clip-rule="evenodd" />
+          </svg>
+          {{ toast() }}
+        </div>
+      }
     </section>
   `,
 })
-export class ShopComponent implements OnInit {
+export class ShopComponent implements OnInit, OnDestroy {
   private readonly api = inject(ApiService);
   private readonly router = inject(Router);
   private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
@@ -133,6 +145,9 @@ export class ShopComponent implements OnInit {
   error = signal<string | null>(null);
   placing = signal(false);
   placeError = signal(false);
+  toast = signal<string | null>(null);
+
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   totalAmount = computed(() => this.cart().reduce((s, i) => s + i.price * i.quantity, 0));
   totalItemCount = computed(() => this.cart().reduce((s, i) => s + i.quantity, 0));
@@ -141,11 +156,21 @@ export class ShopComponent implements OnInit {
     if (this.isBrowser) this.loadProducts();
   }
 
+  ngOnDestroy(): void {
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+  }
+
   private loadProducts(): void {
     this.api.getProducts().subscribe({
       next: (data) => this.products.set(data),
       error: (err) => this.error.set(err.message ?? 'unknown error'),
     });
+  }
+
+  private flash(message: string): void {
+    this.toast.set(message);
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => this.toast.set(null), 2000);
   }
 
   addToCart(product: Product, input: HTMLInputElement): void {
@@ -162,6 +187,7 @@ export class ShopComponent implements OnInit {
       this.cart.set([...cart, { productId: product.id, name: product.name, price: product.price, quantity: qty }]);
     }
     input.value = '1';
+    this.flash(`Added ${qty} × ${product.name}`);
   }
 
   removeFromCart(productId: string): void {
@@ -179,9 +205,12 @@ export class ShopComponent implements OnInit {
     const requests = items.map((i) => this.api.createOrder({ productId: i.productId, amount: i.quantity }));
     forkJoin(requests).subscribe({
       next: () => {
+        const count = items.length;
         this.cart.set([]);
         this.placing.set(false);
-        this.router.navigate(['/orders']); // watch them flip Pending -> Completed/Cancelled
+        this.flash(`Order placed — ${count} ${count === 1 ? 'item' : 'items'} queued`);
+        // let the toast show briefly, then go watch them process
+        setTimeout(() => this.router.navigate(['/orders']), 900);
       },
       error: () => {
         this.placing.set(false);
