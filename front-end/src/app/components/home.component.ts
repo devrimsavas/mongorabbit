@@ -10,7 +10,7 @@ import { PipelineComponent } from '../shared/pipeline.component';
   standalone: true,
   imports: [RouterLink, PipelineComponent],
   template: `
-    <section class="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+    <section class="mx-auto max-w-[1600px] px-4 py-12 sm:px-6 lg:px-8">
       <!-- Hero -->
       <div class="text-center">
         <span class="inline-flex items-center gap-2 rounded-full bg-orange-50 px-3 py-1 text-xs font-medium text-orange-700 ring-1 ring-inset ring-orange-600/20">

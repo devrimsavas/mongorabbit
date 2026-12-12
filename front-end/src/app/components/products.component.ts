@@ -7,7 +7,7 @@ import { Product } from '../core/models';
   selector: 'app-products',
   standalone: true,
   template: `
-    <section class="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+    <section class="mx-auto max-w-[1600px] px-4 py-10 sm:px-6 lg:px-8">
       <div class="mb-8 flex flex-col gap-4 border-b border-slate-200 pb-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 class="text-3xl font-bold tracking-tight text-slate-900">Products</h1>
@@ -27,7 +27,7 @@ import { Product } from '../core/models';
         </div>
       </div>
 
-      <div class="grid grid-cols-1 gap-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+      <div class="grid grid-cols-1 gap-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
         @for (product of products(); track product.id) {
           <div class="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition-all duration-200 hover:-translate-y-1 hover:shadow-md">
             <div>

@@ -9,7 +9,7 @@ import { CartItem, Product } from '../core/models';
   selector: 'app-shop',
   standalone: true,
   template: `
-    <section class="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+    <section class="mx-auto max-w-[1600px] px-4 py-10 sm:px-6 lg:px-8">
       <div class="mb-8 border-b border-slate-200 pb-5">
         <h1 class="text-3xl font-bold tracking-tight text-slate-900">Shop</h1>
         <p class="mt-1 text-sm text-slate-500">
@@ -28,7 +28,7 @@ import { CartItem, Product } from '../core/models';
             <span class="text-xs text-slate-500">{{ products().length }} items</span>
           </div>
 
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             @for (product of products(); track product.id) {
               <div class="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:shadow-md">
                 <div>

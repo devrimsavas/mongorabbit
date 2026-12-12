@@ -7,7 +7,7 @@ import { RouterLink, RouterLinkActive } from '@angular/router';
   imports: [RouterLink, RouterLinkActive],
   template: `
     <header class="sticky top-0 z-10 border-b border-slate-800 bg-slate-900/95 text-white backdrop-blur">
-      <div class="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+      <div class="mx-auto flex max-w-[1600px] flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <a routerLink="/" class="flex shrink-0 items-center gap-2">
           <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-orange-500 font-bold">O</span>
           <span class="text-lg font-bold tracking-tight">Order Store</span>
